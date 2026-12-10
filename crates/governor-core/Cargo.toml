@@ -1,0 +1,10 @@
+[package]
+name = "governor-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Non-destructive Windows 11 RAM working-set trimmer, EcoQoS governor, 4-of-4 orphan verifier, and reversible Win11 bloat manager"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

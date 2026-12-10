@@ -1,0 +1,20 @@
+[package]
+name = "win-perf-governor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Non-destructive Windows 11 performance governor CLI, background daemon, and tactical localhost dashboard"
+
+[[bin]]
+name = "win-perf-governor"
+path = "src/main.rs"
+
+[[bin]]
+name = "win-perf-governor-gui"
+path = "src/gui_launcher.rs"
+
+[dependencies]
+governor-core = { path = "../governor-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "signal"] }

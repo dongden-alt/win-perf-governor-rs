@@ -1,0 +1,193 @@
+//! Tactical Web UI for `win-perf-governor` (`http://127.0.0.1:10905/ui`).
+
+pub const GOVERNOR_UI_HTML: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>WinPerfGovernor — Non-Destructive Rust Windows 11 Governor</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121722;
+    --border: #20293a;
+    --text: #e6edf7;
+    --muted: #8a99b2;
+    --green: #22c55e;
+    --cyan: #38bdf8;
+    --amber: #f59e0b;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2233;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.primary { background: #15803d; border-color: #22c55e; }
+  button:hover { filter: brightness(1.12); }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .k { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .v { font-size: 24px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td {
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+  }
+  th { color: var(--muted); font-weight: 600; background: #0f141e; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .sacred { background: rgba(56,189,248,0.15); color: var(--cyan); }
+  .idle_background { background: rgba(34,197,94,0.16); color: var(--green); }
+  .structural_shrink { background: rgba(245,158,11,0.16); color: var(--amber); }
+  .provable_orphan { background: rgba(239,68,68,0.18); color: var(--red); }
+  #toast { color: var(--green); font-size: 12.5px; margin-bottom: 12px; min-height: 18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>WinPerfGovernor — Non-Destructive Rust Windows 11 Governor</h1>
+      <div class="sub">Trim &amp; EcoQoS by Default · 4-of-4 Orphan Proof · Zero Active Session Kills</div>
+    </div>
+    <div class="btns">
+      <button class="primary" id="btnTrim">Safe Trim + EcoQoS Now</button>
+      <button id="btnRefresh">Inspect (Dry-Run)</button>
+      <button id="btnDebloat">Disable Win11 Bloat</button>
+      <button id="btnRestore">Restore Win11 Defaults</button>
+    </div>
+  </header>
+  <div id="toast"></div>
+  <div class="cards">
+    <div class="card"><div class="k">RAM Used / Total</div><div class="v" id="mUsed">--</div></div>
+    <div class="card"><div class="k">Free Physical RAM</div><div class="v" id="mFree">--</div></div>
+    <div class="card"><div class="k">Last Sweep Freed</div><div class="v" id="mFreed">0.0 MB</div></div>
+    <div class="card"><div class="k">Tier Breakdown (S / T1 / T2 / T3)</div><div class="v" id="mTiers">--</div></div>
+  </div>
+  <div class="panel">
+    <table>
+      <thead>
+        <tr>
+          <th>PID</th>
+          <th>Process</th>
+          <th>RAM (MB)</th>
+          <th>CPU %</th>
+          <th>Tier</th>
+          <th>Ports</th>
+          <th>Classification Proof</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function api(method, path, body) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  return await res.json();
+}
+function render(rep) {
+  const m = rep.memory_after || rep.memory_before || {};
+  document.getElementById('mUsed').textContent =
+    `${((m.used_phys_mb||0)/1024).toFixed(2)} / ${((m.total_phys_mb||0)/1024).toFixed(2)} GB (${m.memory_load_pct||0}%)`;
+  document.getElementById('mFree').textContent = `${((m.avail_phys_mb||0)/1024).toFixed(2)} GB`;
+  const freed = Math.max(rep.process_working_set_freed_mb||0, rep.system_avail_gain_mb||0);
+  document.getElementById('mFreed').textContent = `${freed.toFixed(1)} MB`;
+  const c = rep.counts_by_tier || {};
+  document.getElementById('mTiers').textContent =
+    `${c.sacred||0} / ${c.idle_background||0} / ${c.structural_shrink||0} / ${c.provable_orphan||0}`;
+  const tbody = document.getElementById('rows');
+  tbody.innerHTML = '';
+  for (const p of (rep.top_classified || []).slice(0, 40)) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${Number(p.pid)||0}</td>
+      <td><strong>${esc(p.name)}</strong>${p.is_foreground ? ' (FG)' : ''}</td>
+      <td>${Number(p.working_set_mb||0).toFixed(1)}</td>
+      <td>${Number(p.cpu_pct||0).toFixed(2)}%</td>
+      <td><span class="badge ${esc(p.tier)}">${esc(p.tier)}</span></td>
+      <td>${esc((p.listening_ports||[]).join(', ') || '-')}</td>
+      <td>${esc(p.reason)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+async function refresh() {
+  const rep = await api('GET', '/v1/status');
+  render(rep);
+}
+document.getElementById('btnRefresh').onclick = refresh;
+document.getElementById('btnTrim').onclick = async () => {
+  document.getElementById('toast').textContent = 'Running non-destructive Safe Trim + EcoQoS sweep...';
+  const rep = await api('POST', '/v1/sweep', { dry_run: false, reap_orphans: false });
+  render(rep);
+  document.getElementById('toast').textContent =
+    `Trimmed ${rep.counts_by_tier.trimmed_count} background processes — freed ${rep.process_working_set_freed_mb.toFixed(1)} MB working set (0 processes killed).`;
+};
+document.getElementById('btnDebloat').onclick = async () => {
+  const r = await api('POST', '/v1/win11/debloat', {});
+  document.getElementById('toast').textContent =
+    `Win11 safe debloat applied (${(r.applied_items||[]).length} HKCU rules, backup saved at ${r.backup_path}).`;
+  await refresh();
+};
+document.getElementById('btnRestore').onclick = async () => {
+  const r = await api('POST', '/v1/win11/restore', {});
+  document.getElementById('toast').textContent =
+    `Restored ${(r.applied_items||[]).length} Win11 registry values from backup.`;
+};
+refresh();
+</script>
+</body>
+</html>"##;

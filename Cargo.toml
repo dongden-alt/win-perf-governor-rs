@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/governor-core",
+  "crates/win-perf-governor",
+  "crates/mcp-wake-stdio",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Blacksand Labs"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 1

@@ -1,0 +1,18 @@
+name: Windows x64 Rust CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Workspace Unit & Invariant Tests
+        run: cargo test --workspace
+      - name: Build Stripped Release Binaries
+        run: cargo build --release
