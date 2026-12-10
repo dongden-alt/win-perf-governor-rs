@@ -8,7 +8,7 @@
 
 ### Stop Feeding 10 GB of Your RAM to Idle Chromium Tabs & Node.js MCP Wrappers.
 
-[![Download v0.1.0](https://img.shields.io/badge/Download_Win11_x64-v0.1.0_Release-10b981?logo=github)](https://github.com/dongden-alt/win-perf-governor-rs/releases/latest)
+[![Download v0.2.0](https://img.shields.io/badge/Download_Win11_x64-v0.2.0_Release-10b981?logo=github)](https://github.com/dongden-alt/win-perf-governor-rs/releases/latest)
 [![Rust 2021](https://img.shields.io/badge/Rust-2021_Edition-f97316?logo=rust)](./Cargo.toml)
 [![Platform](https://img.shields.io/badge/Windows_11-x64_Native-0078D4?logo=windows11)](./crates/governor-core/src/win32_probe.rs)
 [![Binary Size](https://img.shields.io/badge/Binary-798_KB-22c55e)](./crates/win-perf-governor)
@@ -163,6 +163,24 @@ If your AI IDE launches `node` MCP `stdio` proxy scripts toward a local HTTP MCP
 
 - Answers `initialize`, `ping`, `tools/list`, `resources/list`, and `prompts/list` locally in **`< 50 µs`** without waking any backend server.
 - Wakes and forwards `tools/call` over HTTP/1.1 only when an agent actually invokes a tool.
+
+---
+
+## 💾 Bonus 2: Anti-Overkill `4-of-4` Stale Git & SSD/HDD Reclaimer
+
+Developer drives quietly accumulate **`5 – 20 GB`** of bloated `.git/objects` packs and forgotten temporary clones — yet naive disk cleaners risk deleting uncommitted local work. `win-perf-governor-rs` brings the same **Anti-Overkill** proof engine to your SSD/HDD (via CLI and `http://127.0.0.1:10905/ui`):
+
+```powershell
+# 1. Audit all Git repos (.git size, build artifacts, and 4-of-4 safety proofs)
+.\target\release\win-perf-governor.exe --scan-git --git-root D:\Projects
+
+# 2. Lossless .git compaction (git worktree prune + git gc --prune=30.days.ago -> 0 commits or files lost!)
+.\target\release\win-perf-governor.exe --compact-git --git-root D:\Projects
+
+# 3. Reclaim old clones ONLY when ALL 4 proofs pass:
+#    (1) Inactive >= 60 days  (2) Clean working tree  (3) 0 stashes  (4) Remote exists & 0 unpushed commits
+.\target\release\win-perf-governor.exe --purge-stale-git --stale-days 60
+```
 
 ---
 

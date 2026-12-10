@@ -13,6 +13,7 @@
 //!   streams, and (4) headless (`HWND == 0`) with `<= 0.1%` CPU. Reported/trimmed only by default;
 //!   terminated only when `reap_orphans = true` is explicitly requested.
 
+pub mod git_cleaner;
 pub mod win11_bloat;
 pub mod win32_probe;
 

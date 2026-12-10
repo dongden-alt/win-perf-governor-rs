@@ -2,6 +2,10 @@
 
 mod ui;
 
+use governor_core::git_cleaner::{
+    compact_git_repositories, default_git_scan_roots, purge_stale_git_clones,
+    scan_git_repositories,
+};
 use governor_core::win11_bloat::{apply_win11_safe_debloat, restore_win11_bloat_defaults};
 use governor_core::{execute_governance_sweep, GovernanceSweepReport, GovernorPolicy};
 use serde_json::{json, Value};
@@ -242,6 +246,42 @@ async fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<DaemonState>
             let bytes = serde_json::to_vec(&rep).unwrap_or_default();
             send_http_response(&mut stream, 200, "application/json", &bytes).await;
         }
+        ("GET", "/v1/git/scan") => {
+            let rep = tokio::task::spawn_blocking(|| {
+                scan_git_repositories(&default_git_scan_roots(), 60, 50.0)
+            })
+            .await
+            .unwrap();
+            let bytes = serde_json::to_vec(&rep).unwrap_or_default();
+            send_http_response(&mut stream, 200, "application/json", &bytes).await;
+        }
+        ("POST", "/v1/git/compact") => {
+            let rep = tokio::task::spawn_blocking(|| {
+                compact_git_repositories(&default_git_scan_roots(), 50.0)
+            })
+            .await
+            .unwrap();
+            let bytes = serde_json::to_vec(&rep).unwrap_or_default();
+            send_http_response(&mut stream, 200, "application/json", &bytes).await;
+        }
+        ("POST", "/v1/git/purge-stale") => {
+            let parsed: Value = serde_json::from_slice(body_slice).unwrap_or_else(|_| json!({}));
+            let stale_days = parsed
+                .get("stale_days")
+                .and_then(Value::as_u64)
+                .unwrap_or(60);
+            let dry_run = parsed
+                .get("dry_run")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let rep = tokio::task::spawn_blocking(move || {
+                purge_stale_git_clones(&default_git_scan_roots(), stale_days, dry_run)
+            })
+            .await
+            .unwrap();
+            let bytes = serde_json::to_vec(&rep).unwrap_or_default();
+            send_http_response(&mut stream, 200, "application/json", &bytes).await;
+        }
         _ => {
             let b = br#"{"ok":false,"error":"NOT_FOUND"}"#;
             send_http_response(&mut stream, 404, "application/json", b).await;
@@ -335,6 +375,79 @@ async fn main() {
 
     if args.iter().any(|a| a == "--restore-win11") {
         let rep = restore_win11_bloat_defaults();
+        println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+        return;
+    }
+
+    let parse_git_args = || -> (Vec<PathBuf>, u64) {
+        let mut roots = Vec::new();
+        let mut stale_days = 60u64;
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--git-root" && i + 1 < args.len() {
+                roots.push(PathBuf::from(&args[i + 1]));
+                i += 1;
+            } else if args[i] == "--stale-days" && i + 1 < args.len() {
+                stale_days = args[i + 1].parse().unwrap_or(60);
+                i += 1;
+            }
+            i += 1;
+        }
+        if roots.is_empty() {
+            roots = default_git_scan_roots();
+        }
+        (roots, stale_days)
+    };
+
+    if args.iter().any(|a| a == "--scan-git") {
+        let (roots, stale_days) = parse_git_args();
+        let rep = scan_git_repositories(&roots, stale_days, 50.0);
+        println!(
+            "{:<52} {:>8} {:>10} {:>6} {:<26} {}",
+            "REPO", ".git MB", "ARTIF MB", "AGE(d)", "TIER", "4-OF-4 PROOF"
+        );
+        println!("{}", "-".repeat(120));
+        for r in &rep.repos {
+            let tier_str = match r.tier {
+                governor_core::git_cleaner::GitRepoTier::ProtectedActiveOrDirty => "protected_active_or_dirty",
+                governor_core::git_cleaner::GitRepoTier::BloatedCompactable => "bloated_compactable",
+                governor_core::git_cleaner::GitRepoTier::ProvableStaleClone4Of4 => "provable_stale_clone_4_of_4",
+            };
+            println!(
+                "{:<52} {:>8.1} {:>10.1} {:>6} {:<26} {}",
+                r.path, r.git_dir_mb, r.heavy_artifacts_mb, r.inactive_days, tier_str, r.proof_summary
+            );
+        }
+        println!(
+            "\nSummary: {} repos | .git total: {:.1} MB | artifacts total: {:.1} MB | compactable: {} | 4/4 stale clones: {} ({:.1} MB reclaimable)",
+            rep.total_repos,
+            rep.total_git_dir_mb,
+            rep.total_heavy_artifacts_mb,
+            rep.compactable_count,
+            rep.stale_clone_count,
+            rep.stale_reclaimable_mb
+        );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--compact-git") {
+        let (roots, _) = parse_git_args();
+        let rep = compact_git_repositories(&roots, 50.0);
+        println!(
+            "Compacted {}/{} Git repos — freed {:.1} MB (0 commits/branches/files lost).",
+            rep.compacted_count, rep.scanned_repos, rep.total_freed_mb
+        );
+        println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+        return;
+    }
+
+    if args.iter().any(|a| a == "--purge-stale-git") {
+        let (roots, stale_days) = parse_git_args();
+        let rep = purge_stale_git_clones(&roots, stale_days, false);
+        println!(
+            "Purged {}/{} 4-of-4 verified stale Git clones (>= {}d, clean & pushed) — freed {:.1} MB.",
+            rep.purged_count, rep.candidate_count, rep.stale_days_threshold, rep.total_freed_mb
+        );
         println!("{}", serde_json::to_string_pretty(&rep).unwrap());
         return;
     }

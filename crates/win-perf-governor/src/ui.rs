@@ -88,6 +88,21 @@ pub const GOVERNOR_UI_HTML: &str = r##"<!doctype html>
   .idle_background { background: rgba(34,197,94,0.16); color: var(--green); }
   .structural_shrink { background: rgba(245,158,11,0.16); color: var(--amber); }
   .provable_orphan { background: rgba(239,68,68,0.18); color: var(--red); }
+  .protected_active_or_dirty { background: rgba(56,189,248,0.15); color: var(--cyan); }
+  .bloated_compactable { background: rgba(245,158,11,0.16); color: var(--amber); }
+  .provable_stale_clone_4_of_4 { background: rgba(239,68,68,0.18); color: var(--red); }
+  .section-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+    background: #0f141e;
+  }
+  .section-title { font-size: 14.5px; font-weight: 700; }
+  button.danger { background: #7f1d1d; border-color: #ef4444; }
   #toast { color: var(--green); font-size: 12.5px; margin-bottom: 12px; min-height: 18px; }
 </style>
 </head>
@@ -126,6 +141,33 @@ pub const GOVERNOR_UI_HTML: &str = r##"<!doctype html>
         </tr>
       </thead>
       <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="panel" style="margin-top: 20px;">
+    <div class="section-bar">
+      <div>
+        <div class="section-title">Git &amp; SSD/HDD Space Reclaimer (4-of-4 Anti-Overkill Guard)</div>
+        <div class="sub" id="gitSummary">Click "Scan Git Disk Usage" to inspect .git bloat &amp; 4/4 verified stale clones.</div>
+      </div>
+      <div class="btns">
+        <button id="btnGitScan">Scan Git Disk Usage</button>
+        <button class="primary" id="btnGitCompact">Safe Compact .git (git gc, 0 Code Loss)</button>
+        <button class="danger" id="btnGitPurge">Purge 4/4 Verified Stale Clones (&gt;=60d, Clean &amp; Pushed)</button>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Repository Path</th>
+          <th>.git (MB)</th>
+          <th>Artifacts (MB)</th>
+          <th>Age (d)</th>
+          <th>Tier</th>
+          <th>4-of-4 Safety Proof</th>
+        </tr>
+      </thead>
+      <tbody id="gitRows"></tbody>
     </table>
   </div>
 </div>
@@ -186,6 +228,49 @@ document.getElementById('btnRestore').onclick = async () => {
   const r = await api('POST', '/v1/win11/restore', {});
   document.getElementById('toast').textContent =
     `Restored ${(r.applied_items||[]).length} Win11 registry values from backup.`;
+};
+function renderGit(rep) {
+  document.getElementById('gitSummary').textContent =
+    `${rep.total_repos||0} repos scanned · .git total: ${Number(rep.total_git_dir_mb||0).toFixed(1)} MB · artifacts: ${Number(rep.total_heavy_artifacts_mb||0).toFixed(1)} MB · compactable: ${rep.compactable_count||0} · 4/4 stale clones: ${rep.stale_clone_count||0} (${Number(rep.stale_reclaimable_mb||0).toFixed(1)} MB reclaimable)`;
+  const tbody = document.getElementById('gitRows');
+  tbody.innerHTML = '';
+  for (const r of (rep.repos || [])) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><strong>${esc(r.path)}</strong></td>
+      <td>${Number(r.git_dir_mb||0).toFixed(1)}</td>
+      <td>${Number(r.heavy_artifacts_mb||0).toFixed(1)}</td>
+      <td>${Number(r.inactive_days||0)}</td>
+      <td><span class="badge ${esc(r.tier)}">${esc(r.tier)}</span></td>
+      <td>${esc(r.proof_summary)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+document.getElementById('btnGitScan').onclick = async () => {
+  document.getElementById('toast').textContent = 'Scanning Git repositories for .git bloat & 4-of-4 stale clones...';
+  const rep = await api('GET', '/v1/git/scan');
+  renderGit(rep);
+  document.getElementById('toast').textContent =
+    `Git scan complete: ${rep.total_repos||0} repos (${rep.compactable_count||0} compactable, ${rep.stale_clone_count||0} 4/4 stale clones).`;
+};
+document.getElementById('btnGitCompact').onclick = async () => {
+  document.getElementById('toast').textContent = 'Running lossless git worktree prune + git gc --prune=30.days.ago...';
+  const r = await api('POST', '/v1/git/compact', {});
+  document.getElementById('toast').textContent =
+    `Compacted ${r.compacted_count||0}/${r.scanned_repos||0} Git repos — freed ${Number(r.total_freed_mb||0).toFixed(1)} MB (0 code loss).`;
+  const rep = await api('GET', '/v1/git/scan');
+  renderGit(rep);
+};
+document.getElementById('btnGitPurge').onclick = async () => {
+  if (!confirm('Purge ONLY 4-of-4 verified stale Git clones (>=60d inactive, clean working tree, 0 stashes, 100% pushed to remote)?')) {
+    return;
+  }
+  document.getElementById('toast').textContent = 'Re-verifying 4-of-4 proofs and purging stale Git clones...';
+  const r = await api('POST', '/v1/git/purge-stale', { stale_days: 60, dry_run: false });
+  document.getElementById('toast').textContent =
+    `Purged ${r.purged_count||0}/${r.candidate_count||0} verified stale Git clones — freed ${Number(r.total_freed_mb||0).toFixed(1)} MB.`;
+  const rep = await api('GET', '/v1/git/scan');
+  renderGit(rep);
 };
 refresh();
 </script>
